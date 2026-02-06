@@ -6,24 +6,33 @@ from passlib.context import CryptContext
 from jose import jwt, JWTError
 from datetime import datetime, timedelta
 from bson import ObjectId
+from dotenv import load_dotenv
+import os
+
+# ---------------- LOAD ENV ----------------
+load_dotenv()
 
 # ---------------- APP ----------------
 app = FastAPI(title="Fincheck Auth API")
 
 # ---------------- DATABASE ----------------
-MONGO_URI = (
-    "mongodb+srv://mukeshnarravula14_db_user:1234"
-    "@fincheck-app.o9fox3w.mongodb.net/fintech-auth"
-)
+MONGO_URI = os.getenv("MONGO_URI")
+if not MONGO_URI:
+    raise RuntimeError("MONGO_URI not set in .env")
 
 client = AsyncIOMotorClient(MONGO_URI)
 db = client["fintech-auth"]
 users = db["users"]
 
 # ---------------- SECURITY ----------------
-SECRET_KEY = "SUPER_SECRET_CHANGE_THIS"
+SECRET_KEY = os.getenv("SECRET_KEY")
+if not SECRET_KEY:
+    raise RuntimeError("SECRET_KEY not set in .env")
+
 ALGORITHM = "HS256"
-ACCESS_TOKEN_EXPIRE_MINUTES = 60
+ACCESS_TOKEN_EXPIRE_MINUTES = int(
+    os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "60")
+)
 
 security = HTTPBearer()
 
@@ -34,7 +43,7 @@ pwd_context = CryptContext(
 
 # ---------------- HELPERS ----------------
 def hash_password(password: str) -> str:
-    password = password.encode("utf-8")[:72]
+    password = password.encode("utf-8")[:72]  # bcrypt limit
     return pwd_context.hash(password)
 
 def verify_password(password: str, hashed_password: str) -> bool:
@@ -47,11 +56,12 @@ def create_access_token(data: dict):
     payload.update({"exp": expire})
     return jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
 
-def decode_token(credentials: HTTPAuthorizationCredentials = Depends(security)):
+def decode_token(
+    credentials: HTTPAuthorizationCredentials = Depends(security),
+):
     token = credentials.credentials
     try:
-        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
-        return payload
+        return jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
     except JWTError:
         raise HTTPException(status_code=401, detail="Invalid or expired token")
 
@@ -70,7 +80,6 @@ class TokenResponse(BaseModel):
     token_type: str = "bearer"
 
 # ---------------- ROUTES ----------------
-
 @app.post("/signup")
 async def signup(data: SignupRequest):
     if await users.find_one({"email": data.email.lower()}):
@@ -105,12 +114,15 @@ async def login(data: LoginRequest):
         "token_type": "bearer",
     }
 
-# ---------------- PROTECTED ROUTE ----------------
 @app.get("/me")
 async def get_profile(payload: dict = Depends(decode_token)):
     user_id = payload.get("sub")
 
-    user = await users.find_one({"_id": ObjectId(user_id)}, {"password": 0})
+    user = await users.find_one(
+        {"_id": ObjectId(user_id)},
+        {"password": 0},
+    )
+
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
